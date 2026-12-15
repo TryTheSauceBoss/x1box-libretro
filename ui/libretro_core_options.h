@@ -173,6 +173,23 @@ struct retro_core_option_v2_definition option_defs_us[] = {
      * don't support (dropdown only). Paths are auto-detected from
      * RetroArch's system directory instead. */
     {
+        "xemu_state_keep",
+        "Save States Kept",
+        NULL,
+        "Each save state is stored as a snapshot inside the hard disk image (xbox_hdd.qcow2), so every state slot keeps its own. Only this many of the newest are kept; older ones are removed after each save, and a state file whose snapshot was removed no longer loads. Each one takes roughly the size of the Xbox's memory on disk.",
+        NULL,
+        "system",
+        {
+            { "5",  NULL },
+            { "10", NULL },
+            { "20", NULL },
+            { "30", NULL },
+            { "50", NULL },
+            { NULL, NULL },
+        },
+        "10"
+    },
+    {
         "xemu_hdd_trim",
         "Trim HDD on Close",
         NULL,
