@@ -18,6 +18,8 @@
 #include "qapi/error.h"
 #include "system/cpus.h"
 #include "migration/snapshot.h"
+#include "system/memory.h"
+#include "system/address-spaces.h"
 #include "ui/console.h"
 #include "hw/xbox/nv2a/nv2a.h"
 #include "hw/xbox/nv2a/debug.h"
@@ -185,6 +187,12 @@ static unsigned audio_frames_per_run(void)
 }
 
 static bool emu_initialized = false;
+/* The guest's RAM (xbox.ram at physical 0), taken once the machine is up:
+ * RetroArch's cheat search and memory cheats (retro_get_memory_data) and
+ * the core's own cheat codes write it */
+static uint8_t *guest_ram;
+static size_t guest_ram_size;
+static void cheats_apply(void);
 /* QEMU was started in this process (retro_load_game), and with which
  * renderer: the machine stays built, and the next content runs on it */
 static bool emu_started_once = false;
@@ -2010,6 +2018,19 @@ static void *emu_thread_func(void *opaque)
     }
     snprintf(machine_image, sizeof(machine_image), "%s", opt_dvd_path);
 
+    if (!guest_ram) {
+        MemoryRegionSection s = memory_region_find(get_system_memory(), 0, 1);
+        if (s.mr) {
+            if (memory_region_is_ram(s.mr)) {
+                guest_ram_size = memory_region_size(s.mr);
+                guest_ram = memory_region_get_ram_ptr(s.mr);
+                LRLOG_INFO("[xemu] Guest RAM for cheats: %zu MB\n",
+                           guest_ram_size >> 20);
+            }
+            memory_region_unref(s.mr);
+        }
+    }
+    smp_wmb();
     emu_initialized = true;
     qatomic_store_release(&audio_async_ready, true);
 
@@ -3238,6 +3259,8 @@ RETRO_API void retro_run(void)
     int64_t st_t;
     const int64_t st_start = g_get_monotonic_time();
 
+    cheats_apply();
+
     if (reset_run_tracking) {
         reset_video_debug = true;
         run_count = 0;
@@ -3723,18 +3746,107 @@ RETRO_API bool retro_unserialize(const void *data, size_t size)
 /* Memory stubs                                                              */
 /* ========================================================================= */
 
-RETRO_API void  *retro_get_memory_data(unsigned id) { (void)id; return NULL; }
-RETRO_API size_t retro_get_memory_size(unsigned id) { (void)id; return 0; }
+RETRO_API void  *retro_get_memory_data(unsigned id)
+{
+    return id == RETRO_MEMORY_SYSTEM_RAM && emu_initialized ? guest_ram : NULL;
+}
+RETRO_API size_t retro_get_memory_size(unsigned id)
+{
+    return id == RETRO_MEMORY_SYSTEM_RAM && emu_initialized && guest_ram ?
+           guest_ram_size : 0;
+}
 
 /* ========================================================================= */
 /* Misc                                                                      */
 /* ========================================================================= */
 
 RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
-RETRO_API void retro_cheat_reset(void) {}
+/*
+ * Cheat codes typed into RetroArch's cheat menu: one or more writes
+ * ADDRESS:VALUE in hex, joined by '+' or ';' ("ADDRESS VALUE" and
+ * "ADDRESS=VALUE" work too). ADDRESS is an offset in the Xbox's RAM, the
+ * same numbers RetroArch's cheat search shows; 0x80000000 and up (the
+ * kernel's view of the same RAM) is accepted. The value's digit count is
+ * its width: up to 2 a byte, up to 4 a 16-bit word, else 32 bits, little
+ * endian. Written every frame, as a cheat cartridge does.
+ */
+#define CHEAT_MAX_WRITES 512
+static struct {
+    uint32_t addr;
+    uint32_t val;
+    uint8_t len;
+} cheat_writes[CHEAT_MAX_WRITES];
+static unsigned cheat_count;
+
+static void cheats_apply(void)
+{
+    if (!cheat_count || !guest_ram) {
+        return;
+    }
+    for (unsigned i = 0; i < cheat_count; i++) {
+        if ((uint64_t)cheat_writes[i].addr + cheat_writes[i].len > guest_ram_size) {
+            continue;
+        }
+        uint8_t *p = guest_ram + cheat_writes[i].addr;
+        for (unsigned b = 0; b < cheat_writes[i].len; b++) {
+            p[b] = (cheat_writes[i].val >> (8 * b)) & 0xff;
+        }
+    }
+}
+
+RETRO_API void retro_cheat_reset(void)
+{
+    cheat_count = 0;
+}
+
 RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char *code)
 {
-    (void)index; (void)enabled; (void)code;
+    if (!enabled || !code) {
+        return;
+    }
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", code);
+    char *save = NULL;
+    for (char *tok = strtok_r(buf, "+;,\r\n", &save); tok;
+         tok = strtok_r(NULL, "+;,\r\n", &save)) {
+        while (*tok == ' ' || *tok == '\t') {
+            tok++;
+        }
+        if (!*tok) {
+            continue;
+        }
+        char *sep = tok + strcspn(tok, ": =\t");
+        char *val = *sep ? sep + 1 : sep;
+        *sep = '\0';
+        while (*val == ' ' || *val == '\t' || *val == ':' || *val == '=') {
+            val++;
+        }
+        if (val[0] == '0' && (val[1] == 'x' || val[1] == 'X')) {
+            val += 2;
+        }
+        size_t digits = strspn(val, "0123456789abcdefABCDEF");
+        char *aend = NULL;
+        unsigned long long addr = strtoull(tok, &aend, 16);
+        if (aend == tok || *aend || digits == 0 || digits > 8 ||
+            addr > 0xFFFFFFFFULL) {
+            LRLOG_INFO("[xemu] Cheat %u: skipped \"%s\" (expected ADDRESS:VALUE in hex)\n",
+                       index, tok);
+            continue;
+        }
+        if (cheat_count >= CHEAT_MAX_WRITES) {
+            LRLOG_INFO("[xemu] Cheat %u: more than %d writes, the rest skipped\n",
+                       index, CHEAT_MAX_WRITES);
+            return;
+        }
+        if (addr >= 0x80000000ULL) {
+            addr -= 0x80000000ULL;
+        }
+        val[digits] = '\0';
+        cheat_writes[cheat_count].addr = (uint32_t)addr;
+        cheat_writes[cheat_count].val = (uint32_t)strtoul(val, NULL, 16);
+        cheat_writes[cheat_count].len = digits <= 2 ? 1 : digits <= 4 ? 2 : 4;
+        cheat_count++;
+    }
 }
 
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device)
