@@ -243,6 +243,11 @@ enum {
     SNAPSHOT_LOAD,
 };
 static volatile int snapshot_request = SNAPSHOT_NONE;
+/* Each savestate is its own internal snapshot of the HDD image, named in
+ * the .state file's header (lr-<time>), so every RetroArch slot keeps its
+ * own. The emu thread reads the name after snapshot_request is set. */
+static char snapshot_name[64] = "libretro_save";
+static void snapshot_prune(void);
 static volatile bool snapshot_done = false;
 static volatile bool snapshot_result = false;
 /* The emu thread posts it when it has handled a snapshot request. QEMU's
@@ -259,6 +264,9 @@ static char opt_bios_path[4096] = "";
 static char opt_hdd_path[4096] = "";
 /* Trim HDD on Close (hdd_trim) */
 static bool opt_hdd_trim = false;
+/* Save States Kept (xemu_state_keep): the newest savestate snapshots the HDD
+ * image keeps; older ones are removed after each save */
+static unsigned opt_state_keep = 10;
 static void hdd_trim(void);
 static char opt_eeprom_path[4096] = "";
 static char opt_dvd_path[4096] = "";
@@ -1630,6 +1638,13 @@ static void update_variables(void)
         LRLOG_INFO("[xemu] Video Debug Logging %s\n",
                    video_debug ? "enabled" : "disabled");
     }
+    var.key = "xemu_state_keep";
+    var.value = NULL;
+    if (libretro_get_core_variable(environ_cb, &var) && var.value) {
+        int keep = atoi(var.value);
+        opt_state_keep = keep > 0 ? (unsigned)keep : 10;
+    }
+
     var.key = "xemu_hdd_trim";
     var.value = NULL;
     opt_hdd_trim = libretro_get_core_variable(environ_cb, &var) && var.value &&
@@ -2050,7 +2065,10 @@ static void *emu_thread_func(void *opaque)
             Error *snap_err = NULL;
 
             if (req == SNAPSHOT_SAVE) {
-                ok = save_snapshot("libretro_save", true, NULL, false, NULL, &snap_err);
+                ok = save_snapshot(snapshot_name, true, NULL, false, NULL, &snap_err);
+                if (ok) {
+                    snapshot_prune();
+                }
                 if (!ok && snap_err) {
                     LRLOG_ERROR("[xemu] snapshot save: %s\n",
                                 error_get_pretty(snap_err));
@@ -2059,7 +2077,7 @@ static void *emu_thread_func(void *opaque)
             } else if (req == SNAPSHOT_LOAD) {
                 bool was_running = runstate_is_running();
                 vm_stop(RUN_STATE_RESTORE_VM);
-                ok = load_snapshot("libretro_save", NULL, false, NULL, &snap_err);
+                ok = load_snapshot(snapshot_name, NULL, false, NULL, &snap_err);
                 if (ok && was_running) {
                     vm_start();
                 } else if (!ok) {
@@ -2152,6 +2170,60 @@ static bool hdd_has_snapshot(BlockDriverState *bs)
     int n = bdrv_snapshot_list(bs, &sn);
     g_free(sn);
     return n > 0;
+}
+
+/* Newest first */
+static int snapshot_cmp_newest(const void *a, const void *b)
+{
+    const QEMUSnapshotInfo *x = a, *y = b;
+    if (x->date_sec != y->date_sec) {
+        return x->date_sec < y->date_sec ? 1 : -1;
+    }
+    if (x->date_nsec != y->date_nsec) {
+        return x->date_nsec < y->date_nsec ? 1 : -1;
+    }
+    return 0;
+}
+
+/* Removes the savestate snapshots beyond the newest opt_state_keep. Only
+ * the core's own (lr-*, and the old single libretro_save) are touched. */
+static void snapshot_prune(void)
+{
+    DriveInfo *dinfo = drive_get(IF_IDE, 0, 0);
+    BlockBackend *blk = dinfo ? blk_by_legacy_dinfo(dinfo) : NULL;
+    BlockDriverState *bs = blk ? blk_bs(blk) : NULL;
+    if (!bs || opt_state_keep == 0) {
+        return;
+    }
+    QEMUSnapshotInfo *sn = NULL;
+    int n;
+    {
+        GRAPH_RDLOCK_GUARD_MAINLOOP();
+        n = bdrv_snapshot_list(bs, &sn);
+    }
+    if (n <= 0) {
+        g_free(sn);
+        return;
+    }
+    qsort(sn, n, sizeof(*sn), snapshot_cmp_newest);
+    unsigned kept = 0;
+    for (int i = 0; i < n; i++) {
+        if (strncmp(sn[i].name, "lr-", 3) && strcmp(sn[i].name, "libretro_save")) {
+            continue;
+        }
+        if (++kept <= opt_state_keep) {
+            continue;
+        }
+        Error *err = NULL;
+        if (bdrv_all_delete_snapshot(sn[i].name, false, NULL, &err) < 0) {
+            LRLOG_ERROR("[xemu] savestate: could not remove %s: %s\n", sn[i].name,
+                        err ? error_get_pretty(err) : "unknown error");
+            error_free(err);
+        } else {
+            LRLOG_INFO("[xemu] savestate: removed old snapshot %s\n", sn[i].name);
+        }
+    }
+    g_free(sn);
 }
 
 static bool hdd_is_zero(const uint8_t *buf, size_t len)
@@ -2573,6 +2645,13 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
 {
     /* The pads' motors (retro_run); without one, no rumble */
     memset(&rumble, 0, sizeof(rumble));
+    {
+        /* Each savestate is a snapshot in the HDD image: the frontend's
+         * undo backup before every load would add one each time.
+         * RETRO_ENVIRONMENT_SET_SAVE_STATE_DISABLE_UNDO (RetroArch). */
+        bool disable_undo = true;
+        environ_cb(5 | 0x800000, &disable_undo);
+    }
     if (!environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble)) {
         memset(&rumble, 0, sizeof(rumble));
     }
@@ -3539,6 +3618,7 @@ struct libretro_savestate_header {
     uint32_t magic;
     uint32_t version;
     uint64_t timestamp;
+    char snapshot[64]; /* version 2: the HDD image snapshot this state is */
 };
 
 static bool snapshot_dispatch(int request_type, int timeout_ms)
@@ -3581,6 +3661,9 @@ RETRO_API bool retro_serialize(void *data, size_t size)
 
     memset(data, 0, LIBRETRO_SAVESTATE_SIZE);
 
+    snprintf(snapshot_name, sizeof(snapshot_name), "lr-%" PRIx64,
+             (uint64_t)g_get_real_time());
+    smp_mb();
     bool ok = snapshot_dispatch(SNAPSHOT_SAVE, 30000);
 
     if (!ok) {
@@ -3590,10 +3673,11 @@ RETRO_API bool retro_serialize(void *data, size_t size)
 
     struct libretro_savestate_header *hdr = (struct libretro_savestate_header *)data;
     hdr->magic = LIBRETRO_SAVESTATE_MAGIC;
-    hdr->version = 1;
+    hdr->version = 2;
     hdr->timestamp = (uint64_t)time(NULL);
+    snprintf(hdr->snapshot, sizeof(hdr->snapshot), "%s", snapshot_name);
 
-    LRLOG_INFO("[xemu] retro_serialize: snapshot saved to HDD image\n");
+    LRLOG_INFO("[xemu] retro_serialize: snapshot %s saved to HDD image\n", snapshot_name);
     return true;
 }
 
@@ -3609,10 +3693,24 @@ RETRO_API bool retro_unserialize(const void *data, size_t size)
         return false;
     }
 
+    if (hdr->version >= 2) {
+        char name[sizeof(hdr->snapshot) + 1];
+        memcpy(name, hdr->snapshot, sizeof(hdr->snapshot));
+        name[sizeof(hdr->snapshot)] = '\0';
+        if (strncmp(name, "lr-", 3)) {
+            LRLOG_INFO("[xemu] retro_unserialize: invalid snapshot name\n");
+            return false;
+        }
+        snprintf(snapshot_name, sizeof(snapshot_name), "%s", name);
+    } else {
+        snprintf(snapshot_name, sizeof(snapshot_name), "libretro_save");
+    }
+    smp_mb();
     bool ok = snapshot_dispatch(SNAPSHOT_LOAD, 30000);
 
     if (!ok) {
-        LRLOG_INFO("[xemu] retro_unserialize: load failed\n");
+        LRLOG_INFO("[xemu] retro_unserialize: load of %s failed (removed as older than the Save States Kept limit?)\n",
+                   snapshot_name);
         return false;
     }
 
