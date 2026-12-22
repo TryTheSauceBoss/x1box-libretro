@@ -78,4 +78,8 @@ int stock_nv2a_profile_get_counter_value(unsigned int cnt);
 bool stock_nv2a_dbg_renderdoc_available(void);
 void stock_nv2a_dbg_renderdoc_capture_frames(int num_frames, bool trace);
 
+/* Vulkan: the least anisotropic filtering each texture gets (1: what the game
+ * set). Set by the libretro core's Anisotropic Filtering option. */
+extern uint32_t nv2a_vk_forced_anisotropy;
+
 #endif

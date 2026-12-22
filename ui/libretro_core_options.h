@@ -291,6 +291,23 @@ struct retro_core_option_v2_definition option_defs_us[] = {
         "1"
     },
     {
+        "xemu_anisotropy",
+        "Anisotropic Filtering",
+        NULL,
+        "Sharpens textures seen at an angle, such as floors and roads going into the distance. Off keeps what each game set (most set none). Vulkan renderer; small GPU cost on higher settings.",
+        NULL,
+        "video",
+        {
+            { "1",  "Off (game default)" },
+            { "2",  "2x" },
+            { "4",  "4x" },
+            { "8",  "8x" },
+            { "16", "16x" },
+            { NULL, NULL },
+        },
+        "1"
+    },
+    {
         "xemu_video_debug",
         "Video Debug Logging",
         NULL,

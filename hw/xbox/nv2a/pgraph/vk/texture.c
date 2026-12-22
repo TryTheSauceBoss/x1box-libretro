@@ -32,6 +32,10 @@
 #include "data/segaboot_logo.rgba.h"
 #include "qemu/lru.h"
 #include "renderer.h"
+#include "qemu/atomic.h"
+#include "hw/xbox/nv2a/nv2a.h"
+
+uint32_t nv2a_vk_forced_anisotropy = 1;
 #include "ui/xemu-settings.h"
 
 static void texture_cache_release_node_resources(PGRAPHVkState *r, TextureBinding *snode);
@@ -1797,6 +1801,12 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
     uint32_t max_anisotropy =
         1 << (GET_MASK(pgraph_reg_r(pg, NV_PGRAPH_TEXCTL0_0 + texture_idx*4),
                        NV_PGRAPH_TEXCTL0_0_MAX_ANISOTROPY));
+    /* Forced anisotropic filtering raises the game's own setting; it is part
+     * of the sampler key, so a change takes effect on the next draw. */
+    uint32_t forced_anisotropy = qatomic_read(&nv2a_vk_forced_anisotropy);
+    if (forced_anisotropy > max_anisotropy) {
+        max_anisotropy = forced_anisotropy;
+    }
 
     TextureKey key;
     memset(&key, 0, sizeof(key));

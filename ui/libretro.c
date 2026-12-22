@@ -1730,6 +1730,15 @@ static void update_variables(void)
         opt_chihiro_freeplay = !strcmp(var.value, "enabled");
     }
 
+    var.key = "xemu_anisotropy";
+    var.value = NULL;
+    if (libretro_get_core_variable(environ_cb, &var) && var.value) {
+        int aniso = atoi(var.value);
+        qatomic_set(&nv2a_vk_forced_anisotropy,
+                    (uint32_t)(aniso == 2 || aniso == 4 || aniso == 8 ||
+                               aniso == 16 ? aniso : 1));
+    }
+
     var.key = "xemu_vk_fast_paths";
     var.value = NULL;
     if (libretro_get_core_variable(environ_cb, &var) && var.value) {
