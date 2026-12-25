@@ -180,8 +180,22 @@ Select the CUE with its referenced BIN files extracted together; game ZIPs
 are storage archives, while the core reads ZIP containers only for keys/firmware.
 
 Shader-cache formats follow the donor; device-specific shader variants remain
-distinct. Save states remain experimental and unsupported in core metadata;
-snapshots from before this integration are not guaranteed to load correctly.
+distinct. Save states are enabled in core metadata (basic support: no rewind,
+run-ahead or netplay). Each state is an internal snapshot of `xbox_hdd.qcow2`
+named in the `.state` file, so every slot keeps its own; **Save States Kept**
+(Core Options → System, default 10) removes the oldest beyond that number, and a
+state whose snapshot was removed no longer loads. RetroArch's undo-before-load
+backup is turned off for the core. Snapshots from before this integration are
+not guaranteed to load correctly.
+
+## Cheats
+
+The core exposes the Xbox's RAM to RetroArch, so RetroArch's cheat search and
+memory cheats work. Codes typed into the cheat menu use `ADDRESS:VALUE` in hex
+(several joined by `+`): ADDRESS is an offset in the Xbox's RAM, `0x80000000` and
+up is accepted, and the value's digit count sets its width (2 a byte, 4 a 16-bit
+word, 8 a 32-bit word). They are written every frame. Encrypted Action Replay
+codes are not supported.
 
 ## Video
 
@@ -191,7 +205,9 @@ is Xbox-only and changes the dashboard video flags games read; its default is
 16:9, following the Libretro donor. **Internal Resolution Scale (Restart)**
 is applied when content starts. Returning System Aspect Ratio to Dashboard
 restores the saved EEPROM video flags. Shader caching is always enabled;
-Smooth First Play is reconsidered for each new Vulkan renderer instance. The old core
+Smooth First Play is reconsidered for each new Vulkan renderer instance.
+**Anisotropic Filtering** (Vulkan) raises each texture's filtering to at least
+2×, 4×, 8× or 16×, never below what the game set; Off keeps the game's. The old core
 **Display Filtering** option was unused and has been removed; choose output
 filtering in RetroArch.
 
@@ -207,7 +223,7 @@ for noncoherent writes. Selection is based on Vulkan allocation properties on
 every platform. MJR's USB/reset corrections, reduced CPU fog-carryover work,
 mapped-DMA coherence and NVNet receive-queue recovery also apply independently
 of macOS. Snapshot restoration discards old GPU surfaces and visibility reports
-before they can overwrite restored RAM; save states remain experimental. See
+before they can overwrite restored RAM. See
 [MJR Adaptations](docs/libretro-mjr-adaptations.md) for sources and validation.
 
 On macOS, **MoltenVK Queue Submission (Restart)** under Core Options → Video selects **Sync** (default) or **Async** host submission. Async requires a compatible MoltenVK driver with the acquisition and presentation fixes. Restart RetroArch after changing it; closing and reopening content may retain the existing Vulkan instance. The option applies only to the frontend-selected MoltenVK instance, whose provider path and requested mode are logged. If `VK_EXT_layer_settings` is unavailable, the core logs a warning and retains the driver's default. This option does not change VSync, audio synchronization or shader compilation, and has no effect on OpenGL.

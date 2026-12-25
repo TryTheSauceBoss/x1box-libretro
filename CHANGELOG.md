@@ -2,6 +2,13 @@
 
 What changed in the libretro core of this fork, newest first. Changes that come with a merge of upstream xemu are in upstream's own history; a merge is noted here with the upstream version it brought in.
 
+## Unreleased
+
+- Add **Anisotropic Filtering** (Core Options → Video, Vulkan): Off keeps each game's own setting; 2×, 4×, 8× or 16× raise it to at least that, capped by the GPU. Takes effect without a restart.
+- Add cheats: RetroArch's cheat search and memory cheats now see the Xbox's RAM, and codes typed into the cheat menu are read as hex `ADDRESS:VALUE` writes (joined by `+`), applied every frame.
+- Enable save states, each slot its own: every state is a separate snapshot in the HDD image instead of one shared `libretro_save`, older ones are pruned by the new **Save States Kept** option (default 10), and RetroArch's undo-before-load backup is disabled so loading no longer overwrites the state being loaded. States from the single-snapshot version still load.
+- Fix FMVs drawn through the PVIDEO overlay showing upside down on Vulkan (for example the intro videos of Land of the Dead).
+
 ## 0.8.138-9.2 - 2026-10-29
 
 - Initialize Chihiro EEPROM/backup state per title before loading its save, preventing a missing save from retaining the previous title’s state. Bind valid factory ACBU records to the current boot ID so OutRun 2 honors Free Play on its first boot. Keep firmware and existing save owners unchanged; commit save loads only after complete reads, preserving version 1/2 files and the 8051 work RAM/mailbox.
