@@ -14,7 +14,7 @@ OutRun 2 and OutRun 2 Special Tours Chihiro boot and attract have been verified
 on macOS ARM64; broader gameplay and cross-platform runtime checks remain open. When upgrading from the runtime name `xemu`, copy
 the frontend's existing core configuration to the new name to retain settings.
 
-The emulator is upstream's: this repository follows [xemu-project/xemu](https://github.com/xemu-project/xemu) and adds the libretro frontend in `ui/libretro.c`. It holds the core only; upstream's standalone UI, packaging and CI are not part of it (the paths are listed in `.upstream-excluded`). The version the core reports is upstream's, with the upstream commit it is merged to (`upstream.version`). The core is currently on xemu 0.8.138-9, commit dc10b4cea9.
+The emulator is upstream's: this repository follows [xemu-project/xemu](https://github.com/xemu-project/xemu) and adds the libretro frontend in `ui/libretro.c`. It holds the core only; upstream's standalone UI, packaging and CI are not part of it (the paths are listed in `.upstream-excluded`). The version the core reports is upstream's, with the upstream commit it is merged to (`upstream.version`). The core is currently on xemu 0.8.141-4, commit ed6d226282.
 
 ## Repository References
 
