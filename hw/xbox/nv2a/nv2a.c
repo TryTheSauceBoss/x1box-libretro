@@ -21,6 +21,7 @@
  */
 
 #include "hw/xbox/nv2a/nv2a_int.h"
+#include "hw/xbox/smbus.h"
 #include "qemu/main-loop.h"
 
 void nv2a_update_irq(NV2AState *d)
@@ -295,13 +296,13 @@ static void nv2a_vga_gfx_update(void *opaque)
      * wall-clock timer below, which would run on its own while RetroArch
      * fast-forwards, slows down or pauses */
     NV2AState *d = container_of(vga, NV2AState, vga);
-#ifdef LIBRETRO
     qatomic_inc(&libretro_vblanks);
     if (d->pcrtc.pending_interrupts & NV_PCRTC_INTR_0_VBLANK) {
         qatomic_inc(&libretro_vblank_pending);
     }
-#endif
     d->pcrtc.pending_interrupts |= NV_PCRTC_INTR_0_VBLANK;
+    /* Upstream's Conexant field counter, advanced on every vblank */
+    smbus_cx25871_notify_vblank();
     qatomic_set(&xemu_lr_last_vblank_ns, qemu_clock_get_ns(QEMU_CLOCK_REALTIME));
     qatomic_inc(&xemu_lr_vblanks_raised);
     /* The raster position (pcrtc.c) counts from the next vblank's deadline */

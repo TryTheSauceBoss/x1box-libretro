@@ -226,8 +226,7 @@ void pgraph_vk_process_pending_reports(NV2AState *d)
     uint32_t *dma_get = &d->pfifo.regs[NV_PFIFO_CACHE1_DMA_GET];
     uint32_t *dma_put = &d->pfifo.regs[NV_PFIFO_CACHE1_DMA_PUT];
 
-    if (*dma_get == *dma_put && r->in_command_buffer &&
-        !QSIMPLEQ_EMPTY(&r->report_queue)) {
+    if (*dma_get == *dma_put && !QSIMPLEQ_EMPTY(&r->report_queue)) {
         pgraph_vk_finish(pg, VK_FINISH_REASON_STALLED);
         return; /* the finish served what was available */
     }
@@ -237,5 +236,15 @@ void pgraph_vk_process_pending_reports(NV2AState *d)
     if (head && (r->queries_read < r->queries_submitted ||
                  head->query_count <= r->queries_read)) {
         pgraph_vk_process_pending_reports_internal(d);
+    }
+}
+
+void pgraph_vk_flush_pending_reports(NV2AState *d)
+{
+    PGRAPHState *pg = &d->pgraph;
+    PGRAPHVkState *r = pg->vk_renderer_state;
+
+    if (!QSIMPLEQ_EMPTY(&r->report_queue)) {
+        pgraph_vk_finish(pg, VK_FINISH_REASON_FLUSH);
     }
 }

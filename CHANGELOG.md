@@ -4,6 +4,8 @@ What changed in the libretro core of this fork, newest first. Changes that come 
 
 ## Unreleased
 
+- Merge official xemu through `0.8.141-4` (`ed6d226282`): logic op support, YB16YA16 textures, degenerate triangles and zero-length lines skipped in the geometry shader, rcp/rcc rounding matching the hardware, the Conexant field counter updated on vblank, occlusion reports flushed before report context changes, SET_POINT_SIZE ignored inside BEGIN/END, and a Vulkan compute workgroup-size hang fixed. Upstream's two-sided lighting and its in-render-pass occlusion queries are not taken: the core keeps the donor's back-face lighting and its own query flow.
+
 - Add **Anisotropic Filtering** (Core Options → Video, Vulkan): Off keeps each game's own setting; 2×, 4×, 8× or 16× raise it to at least that, capped by the GPU. Takes effect without a restart.
 - Add cheats: RetroArch's cheat search and memory cheats now see the Xbox's RAM, and codes typed into the cheat menu are read as hex `ADDRESS:VALUE` writes (joined by `+`), applied every frame.
 - Enable save states, each slot its own: every state is a separate snapshot in the HDD image instead of one shared `libretro_save`, older ones are pruned by the new **Save States Kept** option (default 10), and RetroArch's undo-before-load backup is disabled so loading no longer overwrites the state being loaded. States from the single-snapshot version still load.
