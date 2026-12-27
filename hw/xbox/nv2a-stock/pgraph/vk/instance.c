@@ -386,7 +386,7 @@ static bool select_physical_device(PGRAPHState *pg, Error **errp)
         g_malloc_n(num_physical_devices, sizeof(VkPhysicalDevice));
     vkEnumeratePhysicalDevices(r->instance, &num_physical_devices, devices);
 
-    const char *preferred_device = g_config.display.vulkan.preferred_physical_device;
+    const char *preferred_device = g_config.display.vulkan.force_physical_device;
     int preferred_device_index = -1;
 
     fprintf(stderr, "Available physical devices:\n");
@@ -421,8 +421,6 @@ static bool select_physical_device(PGRAPHState *pg, Error **errp)
     }
 
     vkGetPhysicalDeviceProperties(r->physical_device, &r->device_props);
-    xemu_settings_set_string(&g_config.display.vulkan.preferred_physical_device,
-                             r->device_props.deviceName);
     r->vk_api_version = MIN(r->vk_api_version, r->device_props.apiVersion);
 
     fprintf(stderr,
